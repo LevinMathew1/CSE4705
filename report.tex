@@ -17,8 +17,8 @@
 
 \hypersetup{colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue}
 
-\title{\textbf{Predicting Next-Day WTI Crude Oil Volatility:\\
-A Comparison of Classical and Sequential Learning Models}}
+\title{\textbf{Predicting Next-Day WTI Crude Oil Volatility Using\\
+Classical and Sequential Machine Learning Models}}
 \author{
   Levin George \\
   \small University of Connecticut \\
@@ -29,152 +29,128 @@ A Comparison of Classical and Sequential Learning Models}}
 \begin{document}
 \maketitle
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \begin{abstract}
-Predicting oil price direction is notoriously difficult due to efficient-market dynamics; volatility, however, clusters in time and offers a more tractable signal. This project frames crude-oil prediction as a binary classification task: will tomorrow's WTI return magnitude exceed 1.2\%? We train and compare four models spanning the complexity spectrum—Logistic Regression, Random Forest, XGBoost, and a two-layer LSTM—on a 4,047-day dataset (2010–2026) enriched with geopolitical event metadata. All models are evaluated on a strict chronological hold-out (2022–2026). The LSTM achieves the best test ROC-AUC of 0.572 and accuracy of 55.8\%, confirming that temporal autocorrelation in volatility provides exploitable structure. Logistic Regression is surprisingly competitive (ROC-AUC 0.552, 54.0\%) at negligible computational cost, while Random Forest and XGBoost underperform relative to their complexity. Our analysis reveals that geopolitical event text—present in only 35 of 4,047 rows—provides minimal predictive value for classical models and makes transformer-based fine-tuning impractical.
+Oil prices are notoriously hard to predict, and trying to predict which direction they will move on a given day is nearly impossible due to how efficiently markets incorporate information. Volatility is a different story—large moves tend to cluster together in time, which gives machine learning models something to work with. This project frames oil price prediction as a binary classification problem: will tomorrow's WTI return exceed 1.2\% in absolute value? I compare four models of increasing complexity—Logistic Regression, Random Forest, XGBoost, and a two-layer LSTM—on 4,047 days of price and geopolitical event data from 2010 to 2026. The LSTM performs best with a test ROC-AUC of 0.572 and 55.8\% accuracy, confirming that modeling the recent price sequence matters. Logistic Regression is surprisingly close (ROC-AUC 0.552, 54.0\%) while being almost instantaneous to train. Random Forest and XGBoost both underperform relative to their complexity, partly because the geopolitical event text in the dataset is too sparse to be useful.
 \end{abstract}
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Introduction}
 
-Crude oil prices are among the most closely watched economic indicators in the world. Sharp day-to-day movements cascade through energy costs, supply chains, inflation, and sovereign budgets. For traders, risk managers, and policymakers alike, anticipating whether the next trading day will be turbulent is valuable even when the direction of movement cannot be reliably predicted.
+Crude oil is one of the most economically important commodities in the world, and sudden price swings have real consequences—for energy costs, inflation, and financial markets. Being able to anticipate a turbulent day, even without knowing whether prices will go up or down, is useful for risk management and portfolio hedging.
 
-Classical efficient-market theory \cite{fama1970} holds that price \emph{direction} is fundamentally unpredictable at horizons as short as one day, since all publicly available information is already incorporated in current prices. Volatility, by contrast, is well known to cluster: large moves tend to be followed by large moves, and calm periods persist \cite{mandelbrot1963}. This property—captured formally by GARCH-family models \cite{engle1982}—provides a statistical signal that machine-learning classifiers can exploit.
+Predicting the direction of oil prices day-to-day is very difficult. The efficient market hypothesis \cite{fama1970} essentially says that any publicly available information is already priced in, so tomorrow's return is basically unpredictable. Volatility, on the other hand, has a known property called clustering: after a big move, you tend to see more big moves, and calm periods also tend to persist \cite{mandelbrot1963}. This is captured formally by GARCH models \cite{engle1982} and motivates using yesterday's volatility as a predictor for tomorrow's.
 
-Geopolitical events add a second layer of signal. Supply disruptions, sanctions, and conflicts drive abrupt shifts in oil-market volatility \cite{caldara2022}. The dataset used in this project includes a geopolitical risk (GPR) index and event metadata spanning conflicts, policy announcements, and natural disasters between 2010 and 2026.
+Geopolitical events are another factor worth considering. Supply disruptions, sanctions, and conflicts have historically caused sharp oil price swings \cite{caldara2022}. The dataset I used includes a Geopolitical Risk (GPR) index alongside structured event metadata, so I tried to incorporate that signal as well.
 
-This paper makes the following contributions:
-\begin{enumerate}
-  \item We establish a principled binary volatility framing with a threshold chosen to achieve near-equal class balance, and demonstrate that it is more tractable than price-direction prediction.
-  \item We compare four models—Logistic Regression, Random Forest, XGBoost, and LSTM—across accuracy, balanced accuracy, macro-F1, ROC-AUC, training time, and inference latency, providing a comprehensive accuracy-vs-complexity tradeoff analysis.
-  \item We show that sparse geopolitical event text (35 of 4,047 rows) is insufficient for transformer-based fine-tuning, but that structured geopolitical features (GPR index, event flags, event severity) do contribute measurably to tabular models.
-\end{enumerate}
+My original plan was to also include a DistilBERT model to leverage the event text descriptions. After looking at the data more carefully, I found that only 35 out of 4,047 rows actually have real event text—the rest are empty or say ``none.'' Fine-tuning a language model on that is not feasible, so I dropped it. The event text was still used as TF-IDF/SVD features for XGBoost, but as the results show, it did not help much.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Dataset Overview}
 
 \subsection{Data Sources}
 
-The primary dataset is the \emph{Global Oil Prices \& Geopolitical Events} collection sourced from Kaggle \cite{kaggle_oil}. It consists of two CSV files:
+The dataset comes from Kaggle \cite{kaggle_oil} and consists of two CSV files that I merged on the date column:
 
 \begin{itemize}
-  \item \textbf{oil\_geopolitics\_dataset\_2010\_2026.csv} — 4,047 trading-day rows (January 2010 – early 2026) with columns for WTI and Brent spot prices, daily percentage returns for both benchmarks, lagged prices at 1-, 3-, and 7-day horizons, 7-day and 30-day rolling volatilities, the Brent–WTI spread, a VIX fear index, the DXY US Dollar index, a Geopolitical Risk (GPR) index, and event metadata (type, severity, flag, description).
-  \item \textbf{geopolitical\_events\_timeline.csv} — a supplementary events log with richer descriptions for a subset of dates. This file is merged with the primary dataset on the \texttt{date} key; conflicts are resolved by preferring the richer timeline source.
+  \item \textbf{oil\_geopolitics\_dataset\_2010\_2026.csv} — 4,047 daily rows from January 2010 to early 2026. Each row has WTI and Brent spot prices, daily returns, lagged prices at 1, 3, and 7 days, 7-day and 30-day rolling volatilities, the Brent-WTI spread, VIX, the DXY dollar index, a GPR index, and event metadata (type, severity, description).
+  \item \textbf{geopolitical\_events\_timeline.csv} — A supplementary file with richer event descriptions for a subset of dates. When both sources have information for the same date, I use the timeline version since it tends to be more detailed.
 \end{itemize}
 
 \subsection{Exploratory Data Analysis}
 
-Figure~\ref{fig:eda} shows the WTI price time series with event markers and the resulting class distribution. Several structural patterns are visible:
+Figure~\ref{fig:eda} shows the WTI price history alongside geopolitical event markers, and the distribution of the binary label I constructed.
 
-\begin{itemize}
-  \item The 2020 COVID-19 crash (WTI briefly negative on April 20, 2020) and the 2022 Russia–Ukraine invasion spike are the two most prominent volatility regime shifts.
-  \item The label distribution is 52.0\% High Volatility / 48.0\% Low Volatility, indicating a near-balanced binary classification problem.
-\end{itemize}
+The two biggest volatility spikes in the data are very visible: the COVID crash in April 2020 (WTI briefly went negative) and the Russia-Ukraine invasion in February 2022. Both of these fall in the validation or test window, which means the models had to generalize to market regimes they had not seen before.
+
+The label distribution is 52\% High Volatility and 48\% Low Volatility, which is close enough to balanced that I did not need to oversample or use other rebalancing tricks beyond class-weighted losses.
 
 \begin{figure}[H]
   \centering
   \begin{subfigure}[b]{0.54\textwidth}
     \includegraphics[width=\textwidth]{figures/eda_oil_price_events.png}
-    \caption{WTI price time series with event markers.}
-    \label{fig:eda_ts}
+    \caption{WTI price history with event markers.}
   \end{subfigure}
   \hfill
   \begin{subfigure}[b]{0.42\textwidth}
     \includegraphics[width=\textwidth]{figures/eda_class_distribution.png}
-    \caption{Class distribution of the binary volatility label.}
-    \label{fig:eda_class}
+    \caption{Label distribution.}
   \end{subfigure}
-  \caption{Exploratory data analysis: price history and label balance.}
+  \caption{EDA: price history and class balance.}
   \label{fig:eda}
 \end{figure}
 
 \subsection{Event Text Sparsity}
 
-A critical data quality issue discovered during preprocessing is that only \textbf{35 of 4,047 rows} (0.86\%) contain substantive free-text event descriptions. The remaining rows carry placeholder strings such as ``none'' or empty fields. This sparsity makes fine-tuning a pretrained language model (e.g., DistilBERT) on event descriptions impractical—the model would see effectively zero labeled event text during training. DistilBERT was accordingly dropped from the model lineup; event text is instead used only as auxiliary TF-IDF/SVD features for XGBoost.
+One thing that surprised me when I started exploring the data was how few rows actually have meaningful event descriptions. Out of 4,047 rows, only 35 have real text. Everything else is blank or a placeholder like ``none.'' This ruled out fine-tuning a pretrained language model on event text, since there would essentially be nothing to train on. I ended up using TF-IDF and SVD to compress the text into 32 features for XGBoost, but given the sparsity, I expected this to provide limited benefit—and it did.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Problem Statement}
 
-\subsection{Formal Task Definition}
+\subsection{Task Definition}
 
-Let $r_t = (P_t - P_{t-1}) / P_{t-1}$ denote the WTI daily log-return at day $t$. We define the binary volatility label as:
+Let $r_t$ be the WTI daily return on day $t$. The label is:
 \[
-  y_t = \mathbf{1}\bigl[|r_{t+1}| > \tau\bigr], \quad \tau = 0.012
+  y_t = \mathbf{1}\bigl[|r_{t+1}| > 0.012\bigr]
 \]
-where $y_t = 1$ indicates a High Volatility day and $y_t = 0$ indicates Low Volatility. The threshold $\tau = 1.2\%$ was chosen empirically to yield an approximately balanced 52/48 class split across the full dataset.
+where $y_t = 1$ means the next day is High Volatility (return magnitude over 1.2\%) and $y_t = 0$ means Low Volatility. I chose the 1.2\% threshold because it gives a roughly 50/50 class split, which keeps the problem balanced and avoids having the models just predict the majority class.
 
-\subsection{No-Leakage Protocol}
+\subsection{Train/Val/Test Split}
 
-Strict temporal ordering is enforced throughout. All train-validation-test splits are \emph{chronological}:
+Since this is time-series data, I used a strictly chronological split to avoid any look-ahead bias:
 \begin{itemize}
-  \item \textbf{Train:} 2010-01-04 through 2020-12-31 (2,832 rows, 70\%)
-  \item \textbf{Validation:} 2021-01-01 through 2021-12-31 (607 rows, 15\%)
-  \item \textbf{Test:} 2022-01-01 through early 2026 (608 rows, 15\%)
+  \item \textbf{Train:} 2010--2020 (2,832 rows, 70\%)
+  \item \textbf{Validation:} 2021 (607 rows, 15\%)
+  \item \textbf{Test:} 2022--2026 (608 rows, 15\%)
 \end{itemize}
 
-All feature transformers (StandardScaler, OneHotEncoder, TF-IDF/SVD pipeline) are fitted exclusively on the training split and then applied to validation and test splits. The target $y_t$ is constructed from $r_{t+1}$ (the \emph{next} day's return), ensuring that no future information leaks into the feature matrix.
+All scalers and encoders were fit on the training set only and then applied to val/test. The target $y_t$ uses the \emph{next} day's return, so there is no future information leaking into the features.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Methodology}
 
-\subsection{Preprocessing Pipeline}
+\subsection{Preprocessing}
 
-Raw data is loaded, merged, and cleaned in \texttt{src/data/preprocess.py}. Cleaning steps include:
-\begin{enumerate}
-  \item Resolving conflicts between the two event sources (timeline descriptions preferred).
-  \item Standardizing \texttt{event\_type} to lowercase and filling missing values with ``none''.
-  \item Computing the binary \texttt{has\_event} indicator.
-  \item Constructing the next-day volatility label via a one-position shift on \texttt{wti\_return}.
-  \item Dropping the final row (no label available for the last day).
-\end{enumerate}
+After merging the two CSVs, I standardized the event type strings to lowercase, filled missing values, and created a binary \texttt{has\_event} indicator. The target label was created by shifting the \texttt{wti\_return} column one day forward and applying the 1.2\% threshold.
 
 \subsection{Feature Engineering}
 
-Feature construction is implemented in \texttt{src/features/build\_features.py} and produces two feature matrices:
+I built two feature matrices depending on the model.
 
-\textbf{Tabular features} (56 dimensions, used by LogReg, RF, and LSTM):
+For Logistic Regression, Random Forest, and LSTM, I used 56 tabular features. The base features already in the dataset (prices, returns, lags, volatilities, VIX, DXY, GPR, event fields) were kept as-is. I added:
 \begin{itemize}
-  \item \emph{Base numeric:} WTI and Brent prices, returns, lags (1/3/7 days), rolling volatilities (7d/30d), Brent–WTI spread, VIX, DXY, GPR index, event severity, event flag, has\_event.
-  \item \emph{Lagged absolute returns:} $|r_{t-k}|$ for $k \in \{1,2,3,5,10\}$—the core volatility-clustering signal (autocorrelation of squared returns).
-  \item \emph{Realized volatility windows:} rolling means of $|r|$ at 3, 5, and 10 days.
-  \item \emph{VIX features:} day-over-day change, 5-day momentum, elevation ratio vs.\ 30-day mean.
-  \item \emph{DXY features:} day-over-day change, 5-day momentum.
-  \item \emph{GPR change:} first difference of the geopolitical risk index.
-  \item \emph{Volatility regime:} ratio of 7-day to 30-day WTI rolling volatility.
-  \item \emph{Longer lags and momentum:} WTI price at 14 and 30 days; momentum at 5, 10, and 20 days.
-  \item \emph{Calendar:} day-of-week and month.
-  \item \emph{Event timing:} days since last event, 7-day and 30-day event counts.
-  \item \emph{One-hot encoded event type} (categorical).
+  \item Lagged absolute returns at 1, 2, 3, 5, and 10 days—these are the most direct signal for volatility clustering.
+  \item Rolling means of $|r|$ at 3, 5, and 10-day windows (short realized volatility estimates).
+  \item Day-over-day and 5-day momentum for VIX and DXY, plus a VIX elevation ratio (current VIX relative to its 30-day average).
+  \item First difference of GPR to capture sudden geopolitical shocks.
+  \item Ratio of the 7-day to 30-day WTI volatility as a regime indicator.
+  \item Longer WTI price lags (14 and 30 days) and momentum at 5, 10, and 20 days.
+  \item Day of week and month.
+  \item Days since the last geopolitical event, and 7- and 30-day event counts.
 \end{itemize}
 
-All numeric features are standardized to zero mean and unit variance using a \texttt{StandardScaler} fit on the training set only.
+All numeric features were standardized (zero mean, unit variance) using a StandardScaler fit on the training set.
 
-\textbf{XGB features} (88 dimensions = 56 tabular + 32 text SVD components): A TF-IDF vectorizer (bigrams, 1,000 max features, sublinear TF scaling) is applied to \texttt{event\_description} text, followed by Truncated SVD to compress to 32 dimensions. These 32 components are concatenated to the tabular matrix for XGBoost only.
+For XGBoost, I concatenated the 56 tabular features with 32 TF-IDF/SVD components from the event description text, giving 88 total features.
 
 \subsection{Models}
 
-\textbf{Logistic Regression} serves as the linear baseline. Configuration: $C=1.0$, class-balanced weights, \texttt{lbfgs} solver, max 1,000 iterations, random seed 42. Despite its simplicity, it benefits substantially from the engineered lag and realized-volatility features.
+\textbf{Logistic Regression.} A linear baseline with $C=1.0$ and class-balanced weights. I used 1,000 max iterations to make sure it converges. This model benefits a lot from the engineered lag features, which linearize the volatility clustering signal.
 
-\textbf{Random Forest} provides a non-linear ensemble baseline. Configuration: 300 trees, maximum depth 12, class-balanced weights, all CPU cores (\texttt{n\_jobs=-1}), random seed 42. Balanced weights compensate for any class skew; depth-12 cap prevents extreme overfitting on small splits.
+\textbf{Random Forest.} 300 trees with max depth 12 and class-balanced weights. I kept the depth somewhat limited to avoid overfitting on the relatively small training set.
 
-\textbf{XGBoost} is the most sophisticated tabular model, also incorporating text features. Configuration: 500 estimators, learning rate 0.05, max depth 6, 80\% subsample of rows and columns, binary logistic objective, log-loss evaluation metric, early stopping after 30 rounds of no improvement on the validation set.
+\textbf{XGBoost.} 500 estimators, learning rate 0.05, max depth 6, 80\% row and column subsampling, early stopping after 30 rounds of no improvement on the validation log-loss. This model used the expanded feature set including TF-IDF text features.
 
-\textbf{LSTM} captures sequential temporal dependencies that the bag-of-features tabular models cannot. Architecture: two stacked LSTM layers with hidden size 128, followed by a linear head (128 → 64 ReLU → 0.3 dropout → 2 logits). The input is a sliding window of 30 consecutive days of tabular features. Training: 40 epochs, Adam optimizer (lr $= 10^{-3}$), class-weighted cross-entropy loss, \texttt{ReduceLROnPlateau} scheduler (patience 5, factor 0.5), gradient clipping at norm 1.0. To quantify variance, three independent seeds (42, 7, 123) are run; the best checkpoint per seed (by validation accuracy) is saved and the ensemble average over seeds is reported.
+\textbf{LSTM.} A two-layer LSTM with hidden size 128, followed by a linear head (128 $\to$ 64 $\to$ 2). The input is a sliding window of the last 30 days of tabular features. I trained for 40 epochs using Adam with a learning rate of $10^{-3}$ and a ReduceLROnPlateau scheduler. To get a sense of how stable the results are, I ran three different random seeds and report the average. I saved the best checkpoint per seed based on validation accuracy.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Results}
 
 \subsection{Quantitative Comparison}
 
-Table~\ref{tab:results} summarizes the held-out test performance of all four models.
+Table~\ref{tab:results} shows the test set performance for all four models.
 
 \begin{table}[H]
 \centering
-\caption{Test-set performance and computational cost across all models.}
+\caption{Test set results (2022--2026 holdout, 608 days).}
 \label{tab:results}
 \begin{tabular}{lcccccc}
 \toprule
-\textbf{Model} & \textbf{Accuracy} & \textbf{Bal.\ Acc} & \textbf{Macro-F1} & \textbf{ROC-AUC} & \textbf{Train (s)} & \textbf{Infer (ms)} \\
+\textbf{Model} & \textbf{Accuracy} & \textbf{Bal. Acc} & \textbf{Macro-F1} & \textbf{ROC-AUC} & \textbf{Train (s)} & \textbf{Infer (ms)} \\
 \midrule
 Logistic Regression & 0.5404 & 0.5329 & 0.5138 & 0.5519 & $<$0.1 & 0.001 \\
 Random Forest       & 0.5041 & 0.5056 & 0.5038 & 0.5206 & 0.3    & 0.062 \\
@@ -184,33 +160,30 @@ LSTM                & \textbf{0.5581} & \textbf{0.5584} & \textbf{0.5581} & \tex
 \end{tabular}
 \end{table}
 
-Key observations:
-\begin{itemize}
-  \item \textbf{LSTM wins on every metric.} Its superiority (ROC-AUC 0.572 vs.\ 0.552 for LogReg) demonstrates that explicitly modelling the 30-day temporal context provides signal beyond what lag features alone can encode.
-  \item \textbf{Logistic Regression is the best tabular model.} This outcome reflects the quality of the engineered features—particularly lagged absolute returns and realized volatility windows—which linearize the volatility-clustering signal.
-  \item \textbf{XGBoost underperforms LogReg.} Despite greater model capacity, XGBoost's 88-dimensional feature matrix includes 32 TF-IDF/SVD components derived almost entirely from empty event descriptions. These dimensions add noise rather than signal and likely hurt generalization.
-  \item \textbf{Random Forest is the weakest model.} Its relatively deep trees (max depth 12) on a feature space that is dominated by smooth time-series structure tends toward fragile splits; balanced weights partially mitigate the issue but cannot resolve it.
-\end{itemize}
+The LSTM came out on top across all metrics. This makes sense—it sees the last 30 days of features as a sequence and can pick up on patterns like sustained elevated volatility that bag-of-features models cannot capture.
+
+What surprised me was that Logistic Regression was the second-best model. It outperformed both Random Forest and XGBoost despite being much simpler. I think the main reason is the lag features. The lagged absolute returns and realized volatility windows are basically a manual encoding of the volatility clustering signal, and logistic regression can learn a linear combination of those pretty effectively.
+
+XGBoost underperformed LogReg even with more features. My guess is that the 32 TF-IDF/SVD features hurt more than they helped. With only 35 rows of real event text out of thousands, those dimensions are mostly noise. Random Forest was the weakest—it seems like the price time-series structure does not play well with axis-aligned splits at reasonable depths.
 
 \subsection{Case Studies}
 
-Two major market disruptions fall within the test window (2022–2026):
+Looking at specific events in the test window:
 
-\textbf{Russia–Ukraine invasion (February 24, 2022).} WTI surged more than 8\% on the day of the invasion and exhibited multi-week elevated volatility. All four models correctly flag the surrounding days as High Volatility, primarily driven by the elevated VIX, GPR spike, and has\_event indicator. The LSTM additionally benefits from learning that sustained elevated volatility in the 30-day lookback window signals continued turbulence.
+\textbf{Russia-Ukraine invasion (February 2022).} WTI jumped over 8\% on the day of the invasion, and volatility stayed elevated for several weeks. All four models correctly flag the surrounding days as High Volatility. The GPR spike and has\_event indicator are strong signals here, and the LSTM also picks up on the sustained turbulence through its sequential lookback.
 
-\textbf{OPEC+ production cut announcements (2023).} Multiple surprise cut announcements in 2023 generated 2–4\% single-day moves. The models show mixed performance here: the cuts are often telegraphed hours before market open, and the dataset's daily resolution cannot fully capture intraday timing. The GPR and event features help, but the signal is weaker than for geopolitical shocks.
+\textbf{OPEC+ cuts (2023).} Several surprise production cut announcements in 2023 caused 2--4\% single-day moves. Performance here was mixed. The cuts are often announced outside of trading hours, so the daily data does not always capture the timing cleanly. The models do pick up on some of this through the event flags, but the signal is weaker compared to the February 2022 shock.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Performance Evaluation}
 
 \subsection{Classification Metrics}
 
-Figure~\ref{fig:conf} shows confusion matrices for all four models; Figure~\ref{fig:roc} shows the ROC curves; Figure~\ref{fig:pr} shows precision-recall curves; and Figure~\ref{fig:f1} shows per-class F1 scores.
+Figures~\ref{fig:conf},~\ref{fig:roc_pr}, and~\ref{fig:f1} show the confusion matrices, ROC and precision-recall curves, and per-class F1 scores.
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.9\textwidth]{figures/confusion_matrices.png}
-  \caption{Confusion matrices on the 2022–2026 test set (608 days).}
+  \caption{Confusion matrices on the test set (608 days).}
   \label{fig:conf}
 \end{figure}
 
@@ -219,90 +192,82 @@ Figure~\ref{fig:conf} shows confusion matrices for all four models; Figure~\ref{
   \begin{subfigure}[b]{0.48\textwidth}
     \includegraphics[width=\textwidth]{figures/roc_curves.png}
     \caption{ROC curves.}
-    \label{fig:roc}
   \end{subfigure}
   \hfill
   \begin{subfigure}[b]{0.48\textwidth}
     \includegraphics[width=\textwidth]{figures/pr_curves.png}
     \caption{Precision-recall curves.}
-    \label{fig:pr}
   \end{subfigure}
   \caption{Discriminative performance across all models.}
+  \label{fig:roc_pr}
 \end{figure}
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.75\textwidth]{figures/perclass_f1.png}
-  \caption{Per-class F1 scores for Low and High Volatility classes.}
+  \includegraphics[width=0.72\textwidth]{figures/perclass_f1.png}
+  \caption{Per-class F1 scores.}
   \label{fig:f1}
 \end{figure}
 
-All four models show balanced F1 scores between the two classes, which is expected given class-balanced training. The LSTM shows the largest F1 improvement over the baselines, particularly for the High Volatility class.
+All models show fairly balanced F1 scores between the two classes, which is expected since I trained with class-balanced weights. The LSTM has the biggest improvement, especially on the High Volatility class where it is hardest to get recall right.
 
-\subsection{Complexity vs.\ Accuracy Tradeoff}
+\subsection{Accuracy vs. Complexity}
 
-Figure~\ref{fig:scatter} plots test accuracy against training time for all four models.
+Figure~\ref{fig:scatter} plots test accuracy against training time for each model.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.6\textwidth]{figures/complexity_scatter.png}
-  \caption{Accuracy vs.\ training time: the LSTM occupies the high-cost, high-accuracy quadrant; LogReg achieves competitive accuracy at virtually zero cost.}
+  \includegraphics[width=0.58\textwidth]{figures/complexity_scatter.png}
+  \caption{Accuracy vs. training time tradeoff.}
   \label{fig:scatter}
 \end{figure}
 
-The scatter plot reveals a striking non-monotonic relationship between complexity and accuracy. Logistic Regression, with $<$0.1 s of training time, outperforms both Random Forest (0.3 s) and XGBoost (0.1 s). Only the LSTM—at 18.5 s—delivers a meaningful accuracy gain. This suggests that for this dataset, temporal modelling adds genuine value, but additional model complexity within the tabular paradigm does not.
+The non-monotonic pattern here is interesting. Logistic Regression is faster and more accurate than both Random Forest and XGBoost. Adding more complexity within the tabular framework did not help—the only jump in accuracy came from switching to a sequential model. If I needed to deploy something in production, Logistic Regression would be the obvious choice for latency-sensitive settings. The LSTM is worth it if you can afford the training time.
 
 \subsection{Feature Importance}
 
-Figure~\ref{fig:xgb_fi} shows the top 20 XGBoost feature importances.
+Figure~\ref{fig:xgb_fi} shows the top 20 features by XGBoost gain.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.75\textwidth]{figures/xgb_feature_importance.png}
-  \caption{Top 20 XGBoost feature importances by mean impurity decrease.}
+  \includegraphics[width=0.72\textwidth]{figures/xgb_feature_importance.png}
+  \caption{Top 20 XGBoost feature importances.}
   \label{fig:xgb_fi}
 \end{figure}
 
-The leading features are consistent with the volatility-clustering hypothesis: lagged absolute returns (\texttt{abs\_ret\_lag1}, \texttt{abs\_ret\_lag2}, \texttt{abs\_ret\_lag3}), realized volatility windows (\texttt{realized\_vol\_3d}, \texttt{realized\_vol\_5d}), and the ratio of short-term to long-term volatility (\texttt{vol\_regime\_7\_30}) dominate. VIX and DXY features also appear prominently. Event-derived TF-IDF/SVD components rank near the bottom, confirming that sparse event text adds little predictive value.
+The top features are almost entirely the volatility clustering features: \texttt{abs\_ret\_lag1}, \texttt{abs\_ret\_lag2}, \texttt{realized\_vol\_3d}, \texttt{vol\_regime\_7\_30}. VIX and DXY momentum features also rank high. The TF-IDF/SVD components show up near the bottom, which confirms they are not adding much given how sparse the event text is.
 
-\subsection{LSTM Training Dynamics}
+\subsection{LSTM Training Curves}
 
-Figure~\ref{fig:lstm} shows loss curves and validation accuracy across 40 epochs for all three seeds.
+Figure~\ref{fig:lstm} shows the loss and validation accuracy over 40 epochs for each seed.
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.85\textwidth]{figures/training_curves_lstm.png}
-  \caption{LSTM training loss and validation accuracy across three random seeds.}
+  \caption{LSTM training curves across three random seeds.}
   \label{fig:lstm}
 \end{figure}
 
-All three seeds converge smoothly without divergence. Validation accuracy plateaus around epoch 20–25 for most seeds, and the learning-rate scheduler reduces the rate appropriately. Seed variance in final validation accuracy is small ($\pm$0.5\%), indicating stable training dynamics.
+All three seeds converge smoothly and plateau around epoch 20--25. The variance across seeds is small (within about 0.5\%), which means the results are not just lucky initialization. The ReduceLROnPlateau scheduler kicks in right around where the validation accuracy flattens, which seems to be working as intended.
 
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Possible Improvements}
 
-\textbf{Enriched event text.} The primary limitation of this project is the sparsity of event descriptions. Augmenting the dataset with news headlines, Reuters/Bloomberg feeds, or social-media sentiment aligned to each date would enable meaningful fine-tuning of a pretrained language model such as DistilBERT or FinBERT \cite{araci2019}. This could capture qualitative event context that numeric features miss.
+The biggest limitation of this project is the event text sparsity. If the dataset had real news headlines or Reuters feeds for each day, it would be possible to actually fine-tune a model like DistilBERT or FinBERT \cite{araci2019} on event descriptions. That would likely add real signal that the numeric features miss, especially for sudden geopolitical shocks.
 
-\textbf{Ensemble of LSTM + LogReg.} A soft-voting ensemble combining the LSTM's probability outputs with LogReg's would likely outperform either model alone, as their errors may be partially uncorrelated (LSTM captures sequential patterns; LogReg captures linear feature interactions).
+Another obvious improvement would be to ensemble the LSTM and Logistic Regression. Their errors are probably partially uncorrelated—LSTM captures sequential patterns, LogReg captures linear feature combinations—so a simple average of their probability outputs might outperform either alone.
 
-\textbf{GARCH/HAR integration.} Incorporating residuals from a classical GARCH(1,1) or HAR-RV model \cite{corsi2009} as additional features could provide a learned volatility prior that data-driven models can refine. The combination of statistical and ML approaches is increasingly standard in quantitative finance.
+On the modeling side, I did not do any systematic hyperparameter tuning. I set the LSTM hidden size, number of layers, and learning rate manually. Running a proper search (e.g., with Optuna) could squeeze out some additional performance.
 
-\textbf{Intraday resolution.} The current dataset is daily. Hourly or tick-level data would expose the timing of OPEC announcements and geopolitical shocks relative to market open, potentially capturing the volatility spike that daily models currently average away.
+Finally, using intraday data would help a lot for events like OPEC announcements that happen outside trading hours. Daily data averages over the timing of these shocks, which limits how well any model can respond to them.
 
-\textbf{Hyperparameter tuning.} The LSTM and XGBoost configurations were set manually. A systematic search (Optuna or Bayesian optimization) over hidden size, number of layers, learning rate, and regularization coefficients could close the remaining gap between LSTM and a theoretical performance ceiling.
-
-%% ─────────────────────────────────────────────────────────────────────────────
 \section{Conclusion}
 
-This project demonstrates that next-day WTI crude-oil volatility—unlike price direction—contains learnable structure that machine-learning classifiers can exploit. Across a 608-day out-of-sample test spanning 2022–2026, our LSTM achieved a ROC-AUC of 0.572 and accuracy of 55.8\%, significantly above the 50\% random baseline. The key sources of signal are lagged absolute returns and realized volatility windows, consistent with the well-documented volatility-clustering phenomenon in financial time series.
+This project shows that next-day crude oil volatility has learnable structure, even though price direction does not. The best model (LSTM) achieved 55.8\% accuracy and a ROC-AUC of 0.572 on a completely unseen 608-day test window covering 2022--2026. The core signal comes from volatility clustering—the observation that large moves follow large moves—which is captured primarily through lagged absolute returns and realized volatility features.
 
-A notable negative result is the failure of XGBoost to improve upon Logistic Regression despite higher complexity. We attribute this to the inclusion of noisy TF-IDF features derived from largely empty event descriptions (35 of 4,047 rows). This highlights a broader lesson: feature quality dominates feature quantity, and sparsely populated auxiliary signals can hurt rather than help. The experiment also motivates the dropped DistilBERT model—event text simply does not exist at sufficient coverage to warrant fine-tuning.
+The most interesting finding from the comparison is that Logistic Regression outperformed both Random Forest and XGBoost. This suggests that the useful signal in this dataset is largely linear once you engineer the right lag features, and adding more model complexity within the tabular framework just adds noise. The only model that genuinely improved on LogReg was the LSTM, because it can learn from the actual sequence of returns rather than just a fixed set of lag features.
 
-From a practical standpoint, the accuracy-complexity tradeoff favors Logistic Regression for latency-sensitive applications: at $<$0.1 ms per inference and competitive accuracy, it provides a robust and interpretable baseline. The LSTM is appropriate when a 18.5 s training budget is acceptable and 2–3 percentage points of additional accuracy are valuable.
+For future work, the most impactful change would be getting richer event text data. The geopolitical features in this dataset (GPR, event type, severity) help somewhat, but having actual news headlines would be a much stronger signal for predicting volatility around major events.
 
-Future work should prioritize enriching the event text corpus, exploring ensemble combinations, and integrating classical volatility-model residuals as features.
-
-%% ─────────────────────────────────────────────────────────────────────────────
 \bibliographystyle{plainnat}
 \begin{thebibliography}{9}
 
@@ -335,11 +300,6 @@ Dhyani, K. (2024).
 Araci, D. (2019).
 \newblock FinBERT: Financial sentiment analysis with pre-trained language models.
 \newblock \emph{arXiv preprint arXiv:1908.10063}.
-
-\bibitem{corsi2009}
-Corsi, F. (2009).
-\newblock A simple approximate long-memory model of realized volatility.
-\newblock \emph{Journal of Financial Econometrics}, 7(2), 174--196.
 
 \end{thebibliography}
 

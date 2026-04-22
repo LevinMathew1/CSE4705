@@ -1,10 +1,3 @@
-"""
-Generate all metrics and visualizations for the final report.
-Run after train_baselines.py and train_deep.py have completed.
-
-Models evaluated: Logistic Regression, Random Forest, XGBoost, LSTM
-"""
-
 import time
 import json
 import joblib
@@ -38,12 +31,9 @@ COLORS = ["#2196F3", "#4CAF50", "#FF9800", "#E91E63"]
 plt.rcParams.update({"figure.dpi": 150, "font.size": 10})
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
 def metrics_row(name, y_true, y_pred, y_prob, train_time, infer_ms):
     acc  = accuracy_score(y_true, y_pred)
     bal  = balanced_accuracy_score(y_true, y_pred)
-    # Binary: y_prob is shape (N,2); use column 1 (High Vol probability)
     roc  = roc_auc_score(y_true, y_prob[:, 1])
     rep  = classification_report(y_true, y_pred, target_names=LABEL_NAMES, output_dict=True)
     return {
@@ -61,8 +51,6 @@ def metrics_row(name, y_true, y_pred, y_prob, train_time, infer_ms):
     }
 
 
-# ── Figure 1: Confusion matrices (2×2 grid) ──────────────────────────────────
-
 def plot_confusion_matrices(rows):
     fig, axes = plt.subplots(2, 2, figsize=(10, 8))
     for ax, row in zip(axes.flat, rows):
@@ -78,10 +66,7 @@ def plot_confusion_matrices(rows):
     print("Saved: confusion_matrices.png")
 
 
-# ── Figure 2: ROC curves ──────────────────────────────────────────────────────
-
 def plot_roc_curves(rows):
-    # Binary ROC — single plot, all models overlaid
     min_len = min(len(r["_y_true"]) for r in rows)
     fig, ax = plt.subplots(figsize=(7, 5))
     y_true = rows[0]["_y_true"][-min_len:]
@@ -100,10 +85,7 @@ def plot_roc_curves(rows):
     print("Saved: roc_curves.png")
 
 
-# ── Figure 3: Precision-Recall curves ────────────────────────────────────────
-
 def plot_pr_curves(rows):
-    # Binary PR — single plot
     min_len = min(len(r["_y_true"]) for r in rows)
     fig, ax = plt.subplots(figsize=(7, 5))
     y_true = rows[0]["_y_true"][-min_len:]
@@ -119,8 +101,6 @@ def plot_pr_curves(rows):
     plt.close()
     print("Saved: pr_curves.png")
 
-
-# ── Figure 4: Accuracy vs. Training Time scatter ──────────────────────────────
 
 def plot_complexity_scatter(rows):
     fig, ax = plt.subplots(figsize=(7, 5))
@@ -140,8 +120,6 @@ def plot_complexity_scatter(rows):
     print("Saved: complexity_scatter.png")
 
 
-# ── Figure 5: Per-class F1 grouped bar ───────────────────────────────────────
-
 def plot_perclass_f1(rows):
     x = np.arange(len(LABEL_NAMES))
     width = 0.2
@@ -159,8 +137,6 @@ def plot_perclass_f1(rows):
     plt.close()
     print("Saved: perclass_f1.png")
 
-
-# ── Figure 6: LSTM training curves ───────────────────────────────────────────
 
 def plot_training_curves():
     path = ARTIFACTS_DIR / "lstm_results.json"
@@ -181,8 +157,6 @@ def plot_training_curves():
     print("Saved: training_curves_lstm.png")
 
 
-# ── Figure 7: XGBoost feature importance ─────────────────────────────────────
-
 def plot_feature_importance():
     path = ARTIFACTS_DIR / "xgboost.joblib"
     if not path.exists():
@@ -201,8 +175,6 @@ def plot_feature_importance():
     print("Saved: xgb_feature_importance.png")
 
 
-# ── Summary table ─────────────────────────────────────────────────────────────
-
 def print_summary(rows):
     cols = ["Model", "Accuracy", "Bal. Acc", "Macro-F1", "ROC-AUC", "Train(s)", "Infer(ms)"]
     df = pd.DataFrame([{c: r[c] for c in cols} for r in rows])
@@ -213,8 +185,6 @@ def print_summary(rows):
     df.to_csv(FIGURES_DIR / "results_table.csv", index=False)
     print("\nSaved: results_table.csv")
 
-
-# ── Main ──────────────────────────────────────────────────────────────────────
 
 def run():
     train_df = pd.read_parquet(PROCESSED_DIR / "train.parquet")
@@ -229,22 +199,18 @@ def run():
 
     rows = []
 
-    # 1. Logistic Regression
     lr = joblib.load(ARTIFACTS_DIR / "logreg.joblib")
     t0 = time.time(); lr_prob = lr.predict_proba(X_te_tab); infer = (time.time()-t0)/len(y_test)*1000
     rows.append(metrics_row("LogReg", y_test, lr_prob.argmax(1), lr_prob, train_times["LogReg"], infer))
 
-    # 2. Random Forest
     rf = joblib.load(ARTIFACTS_DIR / "random_forest.joblib")
     t0 = time.time(); rf_prob = rf.predict_proba(X_te_tab); infer = (time.time()-t0)/len(y_test)*1000
     rows.append(metrics_row("Random Forest", y_test, rf_prob.argmax(1), rf_prob, train_times["RandomForest"], infer))
 
-    # 3. XGBoost
     xgb = joblib.load(ARTIFACTS_DIR / "xgboost.joblib")
     t0 = time.time(); xgb_prob = xgb.predict_proba(X_te_xgb); infer = (time.time()-t0)/len(y_test)*1000
     rows.append(metrics_row("XGBoost", y_test, xgb_prob.argmax(1), xgb_prob, train_times["XGBoost"], infer))
 
-    # 4. LSTM (best seed)
     lstm_path = ARTIFACTS_DIR / "lstm_results.json"
     if lstm_path.exists():
         with open(lstm_path) as f:
@@ -268,7 +234,6 @@ def run():
         avg_time = np.mean([r["train_time"] for r in lstm_res])
         rows.append(metrics_row("LSTM", y_lstm, lstm_prob.argmax(1), lstm_prob, avg_time, infer))
 
-    # Generate all figures
     plot_confusion_matrices(rows)
     plot_roc_curves(rows)
     plot_pr_curves(rows)

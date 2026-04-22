@@ -1,10 +1,3 @@
-"""
-Feature engineering for the oil price direction classifier.
-The dataset already has lag_1/3/7 and volatility pre-computed;
-we add lag_14/30, momentum, event-derived features, and one-hot event_type.
-All transformers fit on train split only.
-"""
-
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
@@ -17,7 +10,6 @@ from pathlib import Path
 PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 ARTIFACTS_DIR = Path(__file__).resolve().parents[2] / "data" / "artifacts"
 
-# Columns already in the dataset — use directly as features
 BASE_NUMERIC = [
     "wti_price", "brent_price", "dxy_index", "vix", "gpr_index",
     "brent_return", "wti_return",
@@ -28,52 +20,46 @@ BASE_NUMERIC = [
     "brent_wti_spread", "event_severity", "event_flag", "has_event",
 ]
 
-# Columns to exclude from feature matrix
 EXCLUDE = {"label", "next_return", "event_type", "event_description"}
 
 
 def add_extra_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Add engineered features targeting volatility clustering signal."""
     df = df.copy()
     wti = df["wti_price"]
     abs_ret = df["wti_return"].abs()
 
-    # ── Lagged absolute returns (direct volatility clustering signal) ──────
+    # lagged absolute returns for volatility clustering
     for lag in [1, 2, 3, 5, 10]:
         df[f"abs_ret_lag{lag}"] = abs_ret.shift(lag)
 
-    # ── Rolling mean of |returns| (short-window realized vol) ──────────────
+    # rolling realized vol windows
     for w in [3, 5, 10]:
         df[f"realized_vol_{w}d"] = abs_ret.shift(1).rolling(w, min_periods=1).mean()
 
-    # ── VIX-derived features (strongest correlator at +0.17) ───────────────
+    # VIX features
     vix = df["vix"]
-    df["vix_change"]    = vix.diff(1)                                 # day-over-day change
-    df["vix_momentum5"] = vix - vix.shift(5)                         # 5-day momentum
-    df["vix_elevation"] = vix / vix.shift(1).rolling(30).mean()      # elevated vs 30d avg
+    df["vix_change"]    = vix.diff(1)
+    df["vix_momentum5"] = vix - vix.shift(5)
+    df["vix_elevation"] = vix / vix.shift(1).rolling(30).mean()
 
-    # ── DXY-derived features (second strongest at +0.16) ───────────────────
+    # DXY features
     dxy = df["dxy_index"]
     df["dxy_change"]    = dxy.diff(1)
     df["dxy_momentum5"] = dxy - dxy.shift(5)
 
-    # ── GPR change ─────────────────────────────────────────────────────────
     df["gpr_change"] = df["gpr_index"].diff(1)
 
-    # ── Volatility regime: current vol vs longer-term vol ──────────────────
-    df["vol_regime_7_30"]  = df["wti_volatility_7d"] / (df["wti_volatility_30d"] + 1e-8)
+    # short vs long vol ratio as a regime indicator
+    df["vol_regime_7_30"] = df["wti_volatility_7d"] / (df["wti_volatility_30d"] + 1e-8)
 
-    # ── Price lags and momentum ────────────────────────────────────────────
     df["wti_lag_14"] = wti.shift(14)
     df["wti_lag_30"] = wti.shift(30)
     for k in [5, 10, 20]:
         df[f"wti_momentum_{k}"] = (wti - wti.shift(k)) / (wti.shift(k).replace(0, np.nan))
 
-    # ── Calendar ───────────────────────────────────────────────────────────
     df["dow"]   = df.index.dayofweek
     df["month"] = df.index.month
 
-    # ── Event timing ───────────────────────────────────────────────────────
     has = df["has_event"]
     cumsum = has.cumsum()
     last_event_pos = cumsum.where(has == 1).ffill().fillna(0).astype(int)
@@ -132,7 +118,6 @@ def build_tabular(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame):
 
 
 def build_text_tfidf(train, val, test, n_components: int = 32):
-    """TF-IDF + SVD on event descriptions (only 35 rows have real text)."""
     pipe = Pipeline([
         ("tfidf", TfidfVectorizer(ngram_range=(1, 2), max_features=1000, sublinear_tf=True)),
         ("svd",   TruncatedSVD(n_components=n_components, random_state=42)),
@@ -146,7 +131,6 @@ def build_text_tfidf(train, val, test, n_components: int = 32):
 
 
 def build_xgb_features(train, val, test):
-    """Tabular + TF-IDF/SVD text features combined for XGBoost."""
     X_tr_tab, X_v_tab, X_te_tab, y_tr, y_v, y_te = build_tabular(train, val, test)
     X_tr_txt, X_v_txt, X_te_txt = build_text_tfidf(train, val, test)
     return (

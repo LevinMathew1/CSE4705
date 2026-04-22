@@ -1,9 +1,3 @@
-"""
-Train LSTM classifier (model 4).
-DistilBERT was dropped — only 35 real event text rows out of 4047,
-making fine-tuning impractical. LSTM captures temporal price dynamics.
-"""
-
 import time
 import json
 import numpy as np

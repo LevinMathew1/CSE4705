@@ -1,13 +1,3 @@
-"""
-Train and save Logistic Regression, Random Forest, and XGBoost classifiers.
-Run after preprocess.py has created the parquet splits.
-
-Models:
-  1. Logistic Regression  — linear baseline (tabular)
-  2. Random Forest        — ensemble baseline (tabular)
-  3. XGBoost              — best tabular (tabular + TF-IDF/SVD text)
-"""
-
 import time
 import joblib
 import numpy as np
@@ -37,7 +27,6 @@ def load_splits():
 
 
 def naive_volatility_baseline(test: pd.DataFrame, threshold: float = 0.012):
-    """Predict High Vol tomorrow if today's |return| > threshold."""
     print("\n=== 0. Naive Heuristic Baseline ===")
     pred = (test["wti_return"].abs() > threshold).astype(int).values
     true = test["label"].values
